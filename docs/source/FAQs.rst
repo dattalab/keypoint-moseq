@@ -142,6 +142,8 @@ Number of model fitting iterations
 It may be necessary to re-run the fitting process a few times to choose a good value for the `kappa` hyperparameter. During these initial runs, fitting need only be run until the syllable durations stabilize. This typically takes fewer than 10 iterations for the initial (AR only) stage of fitting, and 10-50 iterations for the second (full model) stage. After setting ``kappa``, continue fitting until the syllable sequence stabilizes, e.g. 200-500 iterations. In our experience, the model fit improves somewhat from 200 to 500 iterations, but not after that.
 
 
+.. _compiled code cache:
+
 Why is the first iteration slow, and where is compiled code stored?
 -------------------------------------------------------------------
 In each session, JAX compiles every fitting step for your data's shapes the first time it runs, which takes up to a minute on a GPU. keypoint-moseq keeps the compiled programs in a cache, so later sessions with the same data shapes and the same versions of keypoint-moseq, jax-moseq and JAX load them in seconds. The cache is in ``~/.cache/keypoint_moseq/jax`` on Linux, ``~/Library/Caches/keypoint_moseq/jax`` on macOS and ``%LOCALAPPDATA%\keypoint_moseq\keypoint_moseq\Cache\jax`` on Windows. It grows by a few megabytes for each new data size and each new version of keypoint-moseq, jax-moseq or JAX, and keypoint-moseq never removes old entries, so you may want to delete it now and then. Deleting it is always safe; the next session just compiles again. To keep it elsewhere, set the environment variable ``JAX_COMPILATION_CACHE_DIR`` before starting Python; keypoint-moseq then leaves JAX's cache settings as you set them.
@@ -580,3 +582,67 @@ Installation errors
      jaxlib.xla_extension.XlaRuntimeError: UNKNOWN: no kernel image is available for execution on the device
 
   Run ``kpms.check_installation()`` in a notebook. It runs a small computation on the GPU and, if it fails with this error, explains the likely cause: the installed jaxlib has no code for this GPU, because the GPU or its NVIDIA driver is too old. ``nvidia-smi`` shows the driver version; if the driver is old, `update it <https://nvidia.com/drivers>`_.
+
+
+.. _cache folder permission error:
+
+Cache folder PermissionError when importing keypoint-MoSeq
+----------------------------------------------------------
+
+On Python 3.11 and later, ``import keypoint_moseq`` can fail with an error that starts like this::
+
+   keypoint_moseq.io.CacheFolderPermissionError: pynwb, which keypoint-MoSeq uses to read NWB files, asks platformdirs for a
+   cache folder when it is imported, and platformdirs refused the path:
+
+       /groups/lab/alice, owned by uid 12345
+
+keypoint-moseq 0.8.8 and earlier show only the last part, as ``PermissionError: /groups/lab/alice, owned by uid 12345``.
+
+**What happens.** keypoint-MoSeq reads NWB files with pynwb, and pynwb creates a cache folder when it is imported. It asks platformdirs, a package that knows where each operating system keeps per-user folders, where that folder goes: ``~/.cache`` on Linux and ``~/Library/Caches`` on macOS, unless the environment variable ``XDG_CACHE_HOME`` names another folder. Starting with platformdirs 4.14.8, before platformdirs creates a folder, it checks every folder on the way to it, starting from ``/`` and following links, and refuses if another user could change or replace any of them. Someone who could do that could put files in your cache that your programs then trust. The check is platformdirs' own, so other programs that create folders with platformdirs fail on the same path.
+
+**The rule.** Every folder on the path to the cache folder must pass two checks:
+
+- It belongs to you or to root. A folder that belongs to another user passes only if the folder containing it can't be written by your group or by everyone, or belongs to that same user.
+- Not everyone can write to it, unless it has the sticky bit set, as ``/tmp`` does.
+
+The text after ``refused the path:`` names the first folder that fails and why. ``owned by uid N`` means the folder belongs to another user, with user ID ``N``, and sits in a folder that your group or everyone can write to. ``writable by another user`` means everyone can write to the folder. Less often you may see ``which is not a directory``, ``is not a trusted directory`` or ``which has too many symbolic links``.
+
+**Who runs into it.** Mostly people working on HPC clusters and shared lab servers with Python 3.11 or later. Python 3.10 gets an older platformdirs, without the check. Home directories on these systems are often small, so ``~/.cache`` is moved to group storage and replaced by a link. If the new location is inside a folder that someone else created, for example ``/groups/lab/alice`` created by an administrator or another lab member inside the lab-writable ``/groups/lab``, platformdirs refuses it.
+
+**Check your path.** The error message names your cache folder and, if it is a link, the folder it leads to. On Linux, ``namei -l`` lists the owner and permissions of every folder on the way there:
+
+.. code-block:: bash
+
+   namei -l "$(readlink -f "${XDG_CACHE_HOME:-$HOME/.cache}")"
+
+Look for a folder owned by someone other than you or root inside a folder that your group or everyone can write to (a ``w`` as the sixth or ninth character of its permissions, as in ``drwxrwsr-x``), and for a folder that everyone can write to without a ``t`` at the end of its permissions (``drwxrwxrwx`` rather than ``drwxrwxrwt``).
+
+**How to fix it.** Use one of the following. The first two move your caches to a new folder, which can start out empty: anything in a cache can be downloaded or rebuilt.
+
+- **Point** ``~/.cache`` **at a folder whose whole path passes.** A folder you create yourself passes as long as the folders above it do, so a folder of your own made directly in your group's storage usually works, as does a real folder in your home directory if it has room:
+
+  .. code-block:: bash
+
+     mkdir -p /groups/lab/$USER-cache          # use your group's storage
+     rm ~/.cache                                # removes only the link
+     ln -s /groups/lab/$USER-cache ~/.cache
+
+  ``rm ~/.cache`` refuses to remove a real folder; if ``~/.cache`` is one, rename it instead (``mv ~/.cache ~/.cache-old``). If the folder that fails is your own lab folder, created for you under another user ID, your administrator can also make you its owner.
+
+- **Set** ``XDG_CACHE_HOME`` **to such a folder**, for example by adding ``export XDG_CACHE_HOME=/groups/lab/$USER-cache`` to ``~/.bashrc``. Programs that follow this variable, including pip, matplotlib and keypoint-MoSeq's :ref:`compiled code cache <compiled code cache>`, then keep their caches there too. The variable has to reach the Python process that imports keypoint-MoSeq. A Jupyter kernel gets the environment of the Jupyter server that started it, so a server started from a terminal after ``~/.bashrc`` ran has the variable, but one started by a job script, Open OnDemand or an editor may not. To be sure, set it in the notebook's first cell, before the import:
+
+  .. code-block:: python
+
+     import os
+     os.environ["XDG_CACHE_HOME"] = "/groups/lab/your-name-cache"
+     import keypoint_moseq as kpms
+
+- **As a last resort, install a platformdirs from before the check** in the environment where keypoint-moseq is installed:
+
+  .. code-block:: bash
+
+     pip install "platformdirs<4.14.8"
+
+  This turns the check off for every program in the environment, and a later upgrade (``pip install -U``) can bring the check back, so fixing the folder is better.
+
+To confirm a fix, run ``python -c "import pynwb"`` in the environment where keypoint-moseq is installed. It succeeds once platformdirs accepts the cache folder.
