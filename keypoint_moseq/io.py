@@ -13,14 +13,104 @@ import orjson
 import pandas as pd
 from textwrap import fill
 import sleap_io
-from pynwb import NWBHDF5IO
-from ndx_pose import PoseEstimation
 from itertools import islice
 
 from keypoint_moseq.util import list_files_with_exts, check_nan_proportions
 from keypoint_moseq.util import _no_files_found_message
 from jax_moseq.utils import get_frequencies, unbatch
 from scipy.io import loadmat
+
+
+CACHE_FOLDER_FAQ = (
+    "https://keypoint-moseq.readthedocs.io/en/stable/FAQs.html"
+    "#cache-folder-permission-error"
+)
+
+
+class CacheFolderPermissionError(PermissionError):
+    """platformdirs refused the cache folder that pynwb asks for when it is
+    imported.
+
+    A subclass of PermissionError, the error platformdirs raises, so code that
+    catches PermissionError or OSError still catches it.
+    """
+
+
+def _raised_in_platformdirs(error):
+    """Whether `error` was raised while code from the platformdirs package was
+    running, judged by the modules of the frames in its traceback. Any frame
+    counts, not only the last, since an error from creating a folder is raised
+    in pathlib, called by platformdirs."""
+    tb = error.__traceback__
+    while tb is not None:
+        module = tb.tb_frame.f_globals.get("__name__") or ""
+        if module == "platformdirs" or module.startswith("platformdirs."):
+            return True
+        tb = tb.tb_next
+    return False
+
+
+def _cache_folder_error(error):
+    """Explain the PermissionError `error` that platformdirs raised while
+    pynwb was being imported.
+
+    platformdirs 4.14.8 and later check every folder on the path to the
+    folder they are asked to create, and refuse the path if another user
+    could change one of them. pynwb asks for its cache folder when it is
+    imported, so the refusal stops keypoint_moseq from importing.
+    """
+
+    def wrap(text):
+        return fill(text, width=80, break_long_words=False, break_on_hyphens=False)
+
+    lines = [
+        wrap(
+            "pynwb, which keypoint-MoSeq uses to read NWB files, asks platformdirs "
+            "for a cache folder when it is imported, and platformdirs refused the "
+            "path:"
+        ),
+        "",
+        f"    {error}",
+        "",
+    ]
+    try:
+        import platformdirs
+
+        cache = platformdirs.user_cache_dir()
+        real = os.path.realpath(cache)
+    except Exception:
+        pass
+    else:
+        leads_to = f", which leads to {real}" if real != cache else ""
+        lines += [f"Your cache folder is {cache}{leads_to}.", ""]
+    lines += [
+        wrap(
+            "platformdirs 4.14.8 and later check every folder on the way to the "
+            "cache folder and refuse the path if another user could change one of "
+            "those folders. This usually happens on HPC clusters and shared "
+            "servers, where the cache folder is a link into group storage."
+        ),
+        "",
+        wrap(
+            "To fix it, point ~/.cache, or the XDG_CACHE_HOME environment "
+            "variable, at a folder you create yourself, directly in your group's "
+            "storage or in your home directory."
+        ),
+        "",
+        "How to check each folder on the path, and other fixes:",
+        f"    {CACHE_FOLDER_FAQ}",
+    ]
+    return CacheFolderPermissionError("\n".join(lines))
+
+
+# pynwb creates its cache folder when it is imported (see _cache_folder_error)
+try:
+    from pynwb import NWBHDF5IO
+    from ndx_pose import PoseEstimation
+except PermissionError as error:
+    if not _raised_in_platformdirs(error):
+        raise
+    raise _cache_folder_error(error) from error
 
 
 def _plain(value):
