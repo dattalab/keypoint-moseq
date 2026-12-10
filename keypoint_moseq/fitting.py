@@ -633,9 +633,13 @@ def fit_model(
         'force' to skip this check.
 
     jitter : float, default=0.001
-        Amount to boost the diagonal of the dynamics covariance matrix when
-        resampling pose trajectories. Increasing this value can help prevent
-        NaNs during fitting.
+        Small variance added to each pose draw so the sampler's matrix math
+        doesn't fail. Increasing this value can help prevent NaNs during
+        fitting. Only the serial Kalman sampler uses it, which is the default
+        on CPU; the parallel sampler, the default on GPU, ignores it (see
+        `parallel_message_passing`). With the default jitter, a fit on CPU can
+        therefore differ slightly from the same fit on a GPU. Set `jitter=0`
+        on CPU to make the two equivalent.
 
     location_aware : bool, default=False
         If True, the model will be fit using the location-aware version of the
