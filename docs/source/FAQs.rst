@@ -139,7 +139,7 @@ For rodents we recommend a target duration of ~400ms (i.e. 12 frames at 30fps), 
 
 Number of model fitting iterations
 ----------------------------------
-It may be necessary to re-run the fitting process a few times to choose a good value for the `kappa` hyperparameter. During these initial runs, fitting need only be run until the syllable durations stabilize. This typically takes fewer than 10 iterations for the initial (AR only) stage of fitting, and 10-50 iterations for the second (full model) stage. After setting ``kappa``, continue fitting until the syllable sequence stabilizes, e.g. 200-500 iterations. In our experience, the model fit improves somewhat from 200 to 500 iterations, but not after that.
+It may be necessary to re-run the fitting process a few times to choose a good value for the `kappa` hyperparameter. During these initial runs, fitting need only be run until the syllable durations stabilize. This typically takes 25-50 iterations for the initial (AR only) stage of fitting, and for the second (full model) stage 10-50 iterations on CPU or about 100 on a GPU. Durations read off earlier come out too long in the AR stage and too short in the full model, and vary more between random seeds. After setting ``kappa``, continue fitting until the syllable sequence stabilizes, e.g. 200-500 iterations. In our experience, the model fit improves somewhat from 200 to 500 iterations, but not after that.
 
 
 .. _compiled code cache:
